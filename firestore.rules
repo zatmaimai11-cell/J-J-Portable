@@ -1,0 +1,440 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInviteCode(code) {
+      return code is string && code.size() == 8 && code.matches('^[A-Z0-9]{8}$');
+    }
+
+    function isValidDateString(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isWorkspaceMember(workspaceId) {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid));
+    }
+
+    function isWorkspaceOwner(workspaceId) {
+      return isVerified() &&
+        get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['displayName', 'activeWorkspaceId', 'reminderLeadDays', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['displayName', 'activeWorkspaceId', 'reminderLeadDays', 'createdAt', 'updatedAt']) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.activeWorkspaceId is string && data.activeWorkspaceId.size() <= 128 &&
+        (data.activeWorkspaceId == '' || isValidId(data.activeWorkspaceId)) &&
+        data.reminderLeadDays is int && data.reminderLeadDays >= 0 && data.reminderLeadDays <= 30 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserWorkspaceRef(data, pathWorkspaceId) {
+      return data.keys().hasAll(['workspaceId', 'name', 'role', 'joinedAt']) &&
+        data.keys().hasOnly(['workspaceId', 'name', 'role', 'joinedAt']) &&
+        data.workspaceId is string && data.workspaceId == pathWorkspaceId && isValidId(data.workspaceId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.role is string && data.role in ['owner', 'member'] &&
+        data.joinedAt is timestamp;
+    }
+
+    function isValidWorkspace(data) {
+      return data.keys().hasAll(['name', 'ownerId', 'inviteCode', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'name', 'ownerId', 'inviteCode', 'createdAt', 'updatedAt',
+          'appName', 'logoDataUrl', 'defaultLoanDays', 'defaultReminderDays', 'currency'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        isValidInviteCode(data.inviteCode) &&
+        (!('appName' in data) || (data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 40)) &&
+        (!('logoDataUrl' in data) || (
+          data.logoDataUrl is string &&
+          data.logoDataUrl.size() <= 100000 &&
+          (data.logoDataUrl == '' || data.logoDataUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$'))
+        )) &&
+        (!('defaultLoanDays' in data) || (data.defaultLoanDays is int && data.defaultLoanDays >= 1 && data.defaultLoanDays <= 365)) &&
+        (!('defaultReminderDays' in data) || (data.defaultReminderDays is int && data.defaultReminderDays >= 0 && data.defaultReminderDays <= 30)) &&
+        (!('currency' in data) || (data.currency is string && data.currency in ['USD', 'EUR', 'GBP', 'JPY', 'MYR', 'SGD', 'AUD', 'CAD', 'THB', 'IDR', 'PHP', 'INR'])) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceInvite(data) {
+      return data.keys().hasAll(['workspaceId', 'workspaceName', 'ownerId', 'active', 'createdAt']) &&
+        data.keys().hasOnly(['workspaceId', 'workspaceName', 'ownerId', 'active', 'createdAt']) &&
+        data.workspaceId is string && isValidId(data.workspaceId) &&
+        data.workspaceName is string && data.workspaceName.size() >= 1 && data.workspaceName.size() <= 80 &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.active is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidMember(data, memberId) {
+      return data.keys().hasAll(['userId', 'displayName', 'role', 'joinedAt']) &&
+        data.keys().hasOnly(['userId', 'displayName', 'role', 'inviteCode', 'joinedAt']) &&
+        data.userId is string && data.userId == memberId && isValidId(data.userId) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.role is string && data.role in ['owner', 'member'] &&
+        (!('inviteCode' in data) || isValidInviteCode(data.inviteCode)) &&
+        data.joinedAt is timestamp;
+    }
+
+    function isValidItem(data) {
+      return data.keys().hasAll([
+          'name', 'assetCode', 'category', 'location', 'condition',
+          'quantityTotal', 'quantityAvailable', 'notes', 'imageUrl',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'assetCode', 'category', 'location', 'condition',
+          'quantityTotal', 'quantityAvailable', 'notes', 'imageUrl',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.assetCode is string && data.assetCode.size() <= 24 &&
+        data.category is string && data.category in [
+          'Camera & AV', 'Tools', 'Camping & Outdoor', 'Electronics',
+          'Books & Media', 'Kitchen', 'Sports', 'Other'
+        ] &&
+        data.location is string && data.location.size() <= 80 &&
+        data.condition is string && data.condition in ['Excellent', 'Good', 'Fair', 'Needs Repair'] &&
+        data.quantityTotal is int && data.quantityTotal >= 1 && data.quantityTotal <= 9999 &&
+        data.quantityAvailable is int && data.quantityAvailable >= 0 && data.quantityAvailable <= data.quantityTotal &&
+        data.notes is string && data.notes.size() <= 500 &&
+        data.imageUrl is string && data.imageUrl.size() <= 300 &&
+        data.createdBy is string && isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLoan(data) {
+      return data.keys().hasAll([
+          'itemId', 'itemName', 'quantity', 'borrowerName', 'borrowerContact',
+          'status', 'startDate', 'dueDate', 'returnedDate',
+          'reminderDaysBefore', 'reminderDismissed', 'notes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'itemId', 'itemName', 'quantity', 'borrowerName', 'borrowerContact',
+          'status', 'startDate', 'dueDate', 'returnedDate',
+          'reminderDaysBefore', 'reminderDismissed', 'notes',
+          'rentalFee', 'depositAmount', 'amountPaid',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.itemId is string && isValidId(data.itemId) &&
+        data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 100 &&
+        data.quantity is int && data.quantity >= 1 && data.quantity <= 9999 &&
+        data.borrowerName is string && data.borrowerName.size() >= 1 && data.borrowerName.size() <= 80 &&
+        data.borrowerContact is string && data.borrowerContact.size() <= 120 &&
+        data.status is string && data.status in ['booked', 'lent', 'returned', 'cancelled'] &&
+        isValidDateString(data.startDate) &&
+        (data.dueDate == '' || isValidDateString(data.dueDate)) &&
+        (data.returnedDate == '' || isValidDateString(data.returnedDate)) &&
+        data.reminderDaysBefore is int && data.reminderDaysBefore >= 0 && data.reminderDaysBefore <= 30 &&
+        data.reminderDismissed is bool &&
+        (!('rentalFee' in data) || ((data.rentalFee is int || data.rentalFee is float) && data.rentalFee >= 0 && data.rentalFee <= 999999)) &&
+        (!('depositAmount' in data) || ((data.depositAmount is int || data.depositAmount is float) && data.depositAmount >= 0 && data.depositAmount <= 999999)) &&
+        (!('amountPaid' in data) || ((data.amountPaid is int || data.amountPaid is float) && data.amountPaid >= 0 && data.amountPaid <= 999999)) &&
+        data.notes is string && data.notes.size() <= 500 &&
+        data.createdBy is string && isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll([
+          'loanId', 'itemName', 'payerName', 'amount',
+          'type', 'method', 'paidDate', 'notes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'loanId', 'itemName', 'payerName', 'amount',
+          'type', 'method', 'paidDate', 'notes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.loanId is string && (data.loanId == '' || isValidId(data.loanId)) &&
+        data.itemName is string && data.itemName.size() <= 100 &&
+        data.payerName is string && data.payerName.size() >= 1 && data.payerName.size() <= 80 &&
+        (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 999999 &&
+        data.type is string && data.type in ['rental', 'deposit', 'late_fee', 'refund', 'other'] &&
+        data.method is string && data.method in ['Cash', 'Card', 'Bank Transfer', 'E-Wallet', 'Other'] &&
+        isValidDateString(data.paidDate) &&
+        data.notes is string && data.notes.size() <= 500 &&
+        data.createdBy is string && isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        userId == request.auth.uid &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        userId == request.auth.uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'activeWorkspaceId', 'reminderLeadDays', 'updatedAt']);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /workspaces/{workspaceId} {
+        allow get: if isValidId(userId) && isValidId(workspaceId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(workspaceId) &&
+          userId == request.auth.uid &&
+          isValidUserWorkspaceRef(incoming(), workspaceId) &&
+          incoming().joinedAt == request.time &&
+          (
+            (incoming().role == 'owner' && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid) ||
+            (incoming().role == 'member' && existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)))
+          );
+        allow update: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(workspaceId) &&
+          isValidUserWorkspaceRef(incoming(), workspaceId) &&
+          userId == request.auth.uid &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().role == existing().role &&
+          incoming().joinedAt == existing().joinedAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name']);
+        allow delete: if isValidId(userId) && isValidId(workspaceId) && isOwner(userId);
+      }
+    }
+
+    match /workspaceInvites/{inviteCode} {
+      // Exact lookup only for verified users; listing/scraping is strictly forbidden
+      allow get: if isVerified() && isValidInviteCode(inviteCode);
+      allow list: if false;
+      allow create: if isVerified() &&
+        isValidInviteCode(inviteCode) &&
+        isValidWorkspaceInvite(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        getAfter(/databases/$(database)/documents/workspaces/$(incoming().workspaceId)).data.ownerId == request.auth.uid;
+      allow update: if isVerified() &&
+        isValidInviteCode(inviteCode) &&
+        isValidWorkspaceInvite(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['active', 'workspaceName']);
+      allow delete: if isVerified() &&
+        isValidInviteCode(inviteCode) &&
+        existing().ownerId == request.auth.uid;
+    }
+
+    match /workspaces/{workspaceId} {
+      allow get: if isValidId(workspaceId) && isWorkspaceMember(workspaceId);
+      allow list: if false;
+      allow create: if isVerified() &&
+        isValidId(workspaceId) &&
+        isValidWorkspace(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid));
+      allow update: if isVerified() &&
+        isValidId(workspaceId) &&
+        isValidWorkspace(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'inviteCode', 'appName', 'logoDataUrl',
+          'defaultLoanDays', 'defaultReminderDays', 'currency', 'updatedAt'
+        ]);
+      allow delete: if isVerified() &&
+        isValidId(workspaceId) &&
+        existing().ownerId == request.auth.uid;
+
+      match /members/{memberId} {
+        allow get: if isValidId(workspaceId) && isValidId(memberId) &&
+          (isWorkspaceMember(workspaceId) || (isVerified() && request.auth.uid == memberId));
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(memberId) &&
+          isValidMember(incoming(), memberId) &&
+          incoming().userId == request.auth.uid &&
+          incoming().joinedAt == request.time &&
+          (
+            (incoming().role == 'owner' && getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid) ||
+            (incoming().role == 'member' &&
+              ('inviteCode' in incoming()) &&
+              get(/databases/$(database)/documents/workspaceInvites/$(incoming().inviteCode)).data.workspaceId == workspaceId &&
+              get(/databases/$(database)/documents/workspaceInvites/$(incoming().inviteCode)).data.active == true)
+          );
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(memberId) &&
+          isValidMember(incoming(), memberId) &&
+          memberId == request.auth.uid &&
+          incoming().userId == existing().userId &&
+          incoming().role == existing().role &&
+          incoming().joinedAt == existing().joinedAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName']);
+        allow delete: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(memberId) &&
+          ((memberId == request.auth.uid && existing().role != 'owner') || isWorkspaceOwner(workspaceId));
+      }
+
+      match /items/{itemId} {
+        allow get: if isValidId(workspaceId) && isValidId(itemId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(itemId) &&
+          isValidItem(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isWorkspaceMember(workspaceId);
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(itemId) &&
+          isValidItem(incoming()) &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['quantityAvailable', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'assetCode', 'category', 'location', 'condition',
+              'quantityTotal', 'quantityAvailable', 'notes', 'imageUrl', 'updatedAt'
+            ])
+          ) &&
+          isWorkspaceMember(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(itemId) && isWorkspaceMember(workspaceId);
+      }
+
+      match /loans/{loanId} {
+        allow get: if isValidId(workspaceId) && isValidId(loanId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(loanId) &&
+          isValidLoan(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().status in ['booked', 'lent'] &&
+          incoming().returnedDate == '' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isWorkspaceMember(workspaceId) &&
+          existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/items/$(incoming().itemId));
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(loanId) &&
+          isValidLoan(incoming()) &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().itemId == existing().itemId &&
+          incoming().updatedAt == request.time &&
+          // Action-based update with terminal state locking (payment totals may still adjust on returned loans)
+          (
+            // Action: Adjust amountPaid via payment/refund on booked, lent, or returned loan
+            (existing().status in ['booked', 'lent', 'returned'] &&
+              incoming().status == existing().status &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['amountPaid', 'updatedAt'])) ||
+            (existing().status in ['booked', 'lent'] && (
+              // Action: Hand over booked item -> lent
+              (existing().status == 'booked' && incoming().status == 'lent' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'startDate', 'updatedAt'])) ||
+              // Action: Mark lent item -> returned
+              (existing().status == 'lent' && incoming().status == 'returned' &&
+                isValidDateString(incoming().returnedDate) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'returnedDate', 'updatedAt'])) ||
+              // Action: Cancel active booking or loan
+              (incoming().status == 'cancelled' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+              // Action: Extend due date or edit borrower / fee / reminder details
+              (incoming().status == existing().status &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'dueDate', 'startDate', 'borrowerName', 'borrowerContact',
+                  'reminderDaysBefore', 'reminderDismissed',
+                  'rentalFee', 'depositAmount', 'amountPaid', 'notes', 'updatedAt'
+                ])) ||
+              // Action: Toggle reminder dismissed state
+              (incoming().status == existing().status &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['reminderDismissed', 'updatedAt']))
+            ))
+          ) &&
+          isWorkspaceMember(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(loanId) && isWorkspaceMember(workspaceId);
+      }
+
+      match /payments/{paymentId} {
+        allow get: if isValidId(workspaceId) && isValidId(paymentId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(paymentId) &&
+          isValidPayment(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isWorkspaceMember(workspaceId) &&
+          (incoming().loanId == '' ||
+            existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/loans/$(incoming().loanId)));
+        allow update: if isVerified() &&
+          isValidId(workspaceId) &&
+          isValidId(paymentId) &&
+          isValidPayment(incoming()) &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().loanId == existing().loanId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'itemName', 'payerName', 'amount', 'type', 'method', 'paidDate', 'notes', 'updatedAt'
+          ]) &&
+          isWorkspaceMember(workspaceId);
+        allow delete: if isValidId(workspaceId) && isValidId(paymentId) && isWorkspaceMember(workspaceId);
+      }
+    }
+  }
+}

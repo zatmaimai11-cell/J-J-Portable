@@ -1,0 +1,175 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Owner-only user settings and active workspace pointer.",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "activeWorkspaceId": { "type": "string", "maxLength": 128 },
+        "reminderLeadDays": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["displayName", "activeWorkspaceId", "reminderLeadDays", "createdAt", "updatedAt"]
+    },
+    "UserWorkspaceRef": {
+      "title": "UserWorkspaceRef",
+      "description": "Owner-scoped index of workspaces this user belongs to.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["owner", "member"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "name", "role", "joinedAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Shared inventory and lending workspace synced across devices.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "inviteCode": { "type": "string", "minLength": 8, "maxLength": 8, "pattern": "^[A-Z0-9]{8}$" },
+        "appName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "logoDataUrl": { "type": "string", "maxLength": 100000 },
+        "defaultLoanDays": { "type": "number" },
+        "defaultReminderDays": { "type": "number" },
+        "currency": { "type": "string", "enum": ["USD", "EUR", "GBP", "JPY", "MYR", "SGD", "AUD", "CAD", "THB", "IDR", "PHP", "INR"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "ownerId", "inviteCode", "createdAt", "updatedAt"]
+    },
+    "WorkspaceInvite": {
+      "title": "WorkspaceInvite",
+      "description": "Lookup record mapping an 8-character invite code to a workspace ID.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "workspaceName", "ownerId", "active", "createdAt"]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "Authorized member entry for a shared workspace (no PII emails stored here).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["owner", "member"] },
+        "inviteCode": { "type": "string", "minLength": 8, "maxLength": 8, "pattern": "^[A-Z0-9]{8}$" },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "role", "joinedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "A lendable or bookable asset tracked inside a workspace.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "assetCode": { "type": "string", "maxLength": 24 },
+        "category": {
+          "type": "string",
+          "enum": ["Camera & AV", "Tools", "Camping & Outdoor", "Electronics", "Books & Media", "Kitchen", "Sports", "Other"]
+        },
+        "location": { "type": "string", "maxLength": 80 },
+        "condition": { "type": "string", "enum": ["Excellent", "Good", "Fair", "Needs Repair"] },
+        "quantityTotal": { "type": "number" },
+        "quantityAvailable": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "imageUrl": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "assetCode", "category", "location", "condition", "quantityTotal", "quantityAvailable", "notes", "imageUrl", "createdBy", "createdAt", "updatedAt"]
+    },
+    "LoanRecord": {
+      "title": "LoanRecord",
+      "description": "A booking reservation or active/completed lending transaction with return date reminder settings.",
+      "type": "object",
+      "properties": {
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "quantity": { "type": "number" },
+        "borrowerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "borrowerContact": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["booked", "lent", "returned", "cancelled"] },
+        "startDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "dueDate": { "type": "string", "maxLength": 10 },
+        "returnedDate": { "type": "string", "maxLength": 10 },
+        "reminderDaysBefore": { "type": "number" },
+        "reminderDismissed": { "type": "boolean" },
+        "rentalFee": { "type": "number" },
+        "depositAmount": { "type": "number" },
+        "amountPaid": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["itemId", "itemName", "quantity", "borrowerName", "borrowerContact", "status", "startDate", "dueDate", "returnedDate", "reminderDaysBefore", "reminderDismissed", "notes", "createdBy", "createdAt", "updatedAt"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "A recorded payment, deposit, late fee, or refund linked to a lending record or standalone entry.",
+      "type": "object",
+      "properties": {
+        "loanId": { "type": "string", "maxLength": 128 },
+        "itemName": { "type": "string", "maxLength": 100 },
+        "payerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "amount": { "type": "number" },
+        "type": { "type": "string", "enum": ["rental", "deposit", "late_fee", "refund", "other"] },
+        "method": { "type": "string", "enum": ["Cash", "Card", "Bank Transfer", "E-Wallet", "Other"] },
+        "paidDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["loanId", "itemName", "payerName", "amount", "type", "method", "paidDate", "notes", "createdBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Private user settings and active workspace pointer."
+    },
+    "/users/{userId}/workspaces/{workspaceId}": {
+      "schema": { "$ref": "UserWorkspaceRef" },
+      "description": "User's joined workspaces index for quick workspace switching."
+    },
+    "/workspaceInvites/{inviteCode}": {
+      "schema": { "$ref": "WorkspaceInvite" },
+      "description": "Invite code lookup table. Get-only for verified users; list is disabled."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "Workspace" },
+      "description": "Shared workspace root document."
+    },
+    "/workspaces/{workspaceId}/members/{memberId}": {
+      "schema": { "$ref": "WorkspaceMember" },
+      "description": "Subcollection of authorized members for Master Gate access checks."
+    },
+    "/workspaces/{workspaceId}/items/{itemId}": {
+      "schema": { "$ref": "InventoryItem" },
+      "description": "Inventory catalog items belonging to the workspace."
+    },
+    "/workspaces/{workspaceId}/loans/{loanId}": {
+      "schema": { "$ref": "LoanRecord" },
+      "description": "Bookings and lent records with return-date reminders and payment summary fields."
+    },
+    "/workspaces/{workspaceId}/payments/{paymentId}": {
+      "schema": { "$ref": "PaymentRecord" },
+      "description": "Payment, deposit, late fee, and refund ledger entries synced across devices."
+    }
+  }
+}
